@@ -1,15 +1,16 @@
 #!/usr/bin/env python3
-"""Import photos from an SD card and convert Olympus/OM System ORF files to DNG.
+"""Import Olympus/OM System ORF files from an SD card and convert them to DNG.
 
 A stopgap for LightCraft, which reads DNG but not compressed ORF sensor data.
 Needs dnglab (macOS: brew install dnglab). The card is only ever read.
+Other files on the card (JPEGs, videos) are ignored.
 
     orf-import.py                      find the card, import to ~/Pictures/ORF Import
     orf-import.py /Volumes/CARD        name the card (or any folder) yourself
     orf-import.py --dry-run            show what would happen
 
 Result:
-    <dest>/Originals/2026-12-25/PC250001.ORF    verified copies of the card's files
+    <dest>/Originals/2026-12-25/PC250001.ORF    verified copies of the card's ORFs
     <dest>/DNG/2026-12-25/PC250001.dng          open this folder in LightCraft
 
 Safe to run again: files already copied or converted are skipped.
@@ -35,22 +36,18 @@ def find_card():
     sys.exit(f"More than one card found, pass the one you want:\n{names}")
 
 
-def card_files(source, raw_only):
+def card_files(source):
     root = source / "DCIM" if (source / "DCIM").is_dir() else source
     for folder, dirs, names in os.walk(root, onerror=raise_error):
         dirs[:] = sorted(d for d in dirs if not d.startswith("."))
         for name in sorted(names):
             path = Path(folder, name)
-            if not name.startswith(".") and (is_orf(path) or not raw_only):
+            if not name.startswith(".") and path.suffix.lower() == ".orf":
                 yield path
 
 
 def raise_error(err):
     raise err
-
-
-def is_orf(path):
-    return path.suffix.lower() == ".orf"
 
 
 def same_file(a, b):
@@ -119,7 +116,6 @@ def main():
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("source", nargs="?", type=Path, help="card or folder (default: find the card)")
     ap.add_argument("--dest", type=Path, default=Path.home() / "Pictures" / "ORF Import")
-    ap.add_argument("--raw-only", action="store_true", help="ignore JPEGs, videos and other files")
     ap.add_argument("--uncompressed", action="store_true",
                     help="write uncompressed DNGs (bigger; try it if LightCraft can't open the default)")
     ap.add_argument("--dry-run", action="store_true", help="change nothing, only list the work")
@@ -136,15 +132,15 @@ def main():
     compression = "uncompressed" if args.uncompressed else "lossless"
     copied = converted = skipped = 0
     failures = []
-    files = list(card_files(source, args.raw_only))
-    print(f"{len(files)} files on {source}")
+    files = list(card_files(source))
+    print(f"{len(files)} ORF files on {source}")
 
     for i, src in enumerate(files, 1):
         try:
             day = datetime.fromtimestamp(src.stat().st_mtime).strftime("%Y-%m-%d")
             original, have_copy = pick_target(src, dest / "Originals" / day)
             dng = dest / "DNG" / day / f"{original.stem}.dng"
-            need_dng = is_orf(src) and not dng.exists()
+            need_dng = not dng.exists()
             if have_copy and not need_dng:
                 skipped += 1
                 continue
